@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	apiv1_annotations "github.com/canonical/k8s-snap-api/v2/api/annotations"
 	upgradesv1alpha "github.com/canonical/k8s-snap-api/v2/api/v1alpha"
 	"github.com/canonical/k8sd/pkg/client/kubernetes"
 	databaseutil "github.com/canonical/k8sd/pkg/k8sd/database/util"
@@ -394,7 +395,7 @@ func (a *App) onPostJoin(ctx context.Context, s mctypes.State, initConfig map[st
 		log.Error(err, "Failed to apply custom CRDs")
 	}
 
-	if err := handleRollOutUpgrade(ctx, a.snap, s, k8sClient); err != nil {
+	if err := handleRollOutUpgradeWithAnnotationCheck(ctx, a.snap, s, k8sClient); err != nil {
 		log.Error(err, "Failed to handle rollout-upgrade")
 		return fmt.Errorf("failed to handle rollout-upgrade: %w", err)
 	}
@@ -606,6 +607,24 @@ func lowestHighestK8sVersions(k8sVersionMap map[string]*versionutil.Version) (lo
 		}
 	}
 	return lowest, highest
+}
+
+// handleRollOutUpgradeWithAnnotationCheck wraps handleRollOutUpgrade with annotation check
+func handleRollOutUpgradeWithAnnotationCheck(ctx context.Context, snap snap.Snap, s mctypes.State, k8sClient *kubernetes.Client) error {
+	log := log.FromContext(ctx).WithValues("step", "rollout-upgrade-with-annotation-check")
+
+	config, err := databaseutil.GetClusterConfig(ctx, s)
+	if err != nil {
+		return fmt.Errorf("failed to get cluster config: %w", err)
+	}
+
+	if _, ok := config.Annotations.Get(apiv1_annotations.AnnotationDisableSeparateFeatureUpgrades); ok {
+		log.Info("Separate feature upgrades disabled, allowing version skew joins without CRD management")
+		return nil
+	}
+
+	// Call original function if annotation is not set
+	return handleRollOutUpgrade(ctx, snap, s, k8sClient)
 }
 
 // buildInitialClusterMembers builds the initial cluster members map from the
